@@ -1,0 +1,145 @@
+% Diagrama: Mercado Interno de Carbono via Decomposição Dual
+% Compilar com pdfLaTeX/XeLaTeX. Requer \usepackage{tikz}
+% \usetikzlibrary{shapes.geometric, arrows.meta, positioning, calc}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    scale=0.85,
+    % Estilos
+    area/.style={rectangle, draw=black!70, line width=0.6pt,
+                 rounded corners=3pt, minimum width=2.4cm, minimum height=2.8cm,
+                 fill=white, align=center, font=\footnotesize},
+    coordinator/.style={regular polygon, regular polygon sides=6,
+                        draw=blue!70!black, line width=1.0pt,
+                        minimum size=1.4cm, fill=blue!5, align=center,
+                        font=\footnotesize\bfseries},
+    dataarrow/.style={->, >=Stealth, dashed, line width=0.5pt,
+                      gray!60, font=\scriptsize},
+    lambdaarrow/.style{->, >=Stealth, line width=0.9pt,
+                       blue!60!black, font=\scriptsize\bfseries},
+    label/.style={font=\footnotesize, align=center},
+    highway/.style={draw=black!40, line width=0.4pt, fill=black!3},
+    note/.style={font=\footnotesize\itshape, align=center}
+]
+
+% =================================================================
+% ESTRADA (fundo)
+% =================================================================
+\fill[black!5] (-0.3,-1.6) rectangle (13.5,0.7);
+\draw[black!30, line width=0.3pt] (-0.3,0.0) -- (13.5,0.0);  % linha central
+\draw[black!20, line width=0.3pt] (-0.3,0.35) -- (13.5,0.35); % faixa sup
+\draw[black!20, line width=0.3pt] (-0.3,-1.25) -- (13.5,-1.25); % berma inf
+\node[font=\tiny, black!40] at (6.6,0.55) {Autoestrada (corredor A1)};
+
+% Margens verdes
+\fill[green!12] (-0.3,0.7) rectangle (13.5,1.4);
+\fill[green!12] (-0.3,-1.6) rectangle (13.5,-2.3);
+\node[font=\tiny, green!40!black] at (1.2,1.15) {via verde};
+\node[font=\tiny, green!40!black] at (6.4,1.15) {via verde};
+\node[font=\tiny, green!40!black] at (11.6,1.15) {via verde};
+
+% =================================================================
+% ÁREAS DE SERVIÇO (3)
+% =================================================================
+
+% --- Área 1 ---
+\node[area] (A1) at (1.8,-0.45) {
+    \textbf{Área de Serviço 1}\\[2pt]
+    \tikz{\node[font=\tiny]{\textbf{PV}};
+          \fill[yellow!60] (0,0) -- (0.15,0.25) -- (0.30,0) -- cycle;
+          \draw[thin] (0.15,0.25) -- (0.15,0.35);}\\[1pt]
+    \tikz{\node[font=\tiny]{\textbf{Bateria}};
+          \draw[thin] (0,0) rectangle (0.25,0.30);
+          \fill[blue!15] (0.02,0.02) rectangle (0.11,0.28);
+          \fill[blue!15] (0.14,0.05) rectangle (0.23,0.25);}\\[1pt]
+    \tikz{\node[font=\tiny]{\textbf{EV}};
+          \draw[thin,rounded corners=1pt] (0,0) rectangle (0.25,0.18);
+          \draw[thin] (0.25,0.06) -- (0.30,0.06);}
+};
+
+% --- Área 2 ---
+\node[area] (A2) at (6.6,-0.45) {
+    \textbf{Área de Serviço 2}\\[2pt]
+    \tikz{\node[font=\tiny]{\textbf{PV}};
+          \fill[yellow!60] (0,0) -- (0.15,0.25) -- (0.30,0) -- cycle;
+          \draw[thin] (0.15,0.25) -- (0.15,0.35);}\\[1pt]
+    \tikz{\node[font=\tiny]{\textbf{Bateria}};
+          \draw[thin] (0,0) rectangle (0.25,0.30);
+          \fill[blue!15] (0.02,0.02) rectangle (0.11,0.28);
+          \fill[blue!15] (0.14,0.05) rectangle (0.23,0.25);}\\[1pt]
+    \tikz{\node[font=\tiny]{\textbf{EV}};
+          \draw[thin,rounded corners=1pt] (0,0) rectangle (0.25,0.18);
+          \draw[thin] (0.25,0.06) -- (0.30,0.06);}
+};
+
+% --- Área 3 ---
+\node[area] (A3) at (11.4,-0.45) {
+    \textbf{Área de Serviço 3}\\[2pt]
+    \tikz{\node[font=\tiny]{\textbf{PV}};
+          \fill[yellow!60] (0,0) -- (0.15,0.25) -- (0.30,0) -- cycle;
+          \draw[thin] (0.15,0.25) -- (0.15,0.35);}\\[1pt]
+    \tikz{\node[font=\tiny]{\textbf{Bateria}};
+          \draw[thin] (0,0) rectangle (0.25,0.30);
+          \fill[blue!15] (0.02,0.02) rectangle (0.11,0.28);
+          \fill[blue!15] (0.14,0.05) rectangle (0.23,0.25);}\\[1pt]
+    \tikz{\node[font=\tiny]{\textbf{EV}};
+          \draw[thin,rounded corners=1pt] (0,0) rectangle (0.25,0.18);
+          \draw[thin] (0.25,0.06) -- (0.30,0.06);}
+};
+
+% =================================================================
+% COORDENADOR (topo)
+% =================================================================
+\node[coordinator, minimum size=1.6cm] (Coord) at (6.6,3.8) {
+    \textbf{Coordenador}\\[1pt]
+    \footnotesize $\lambda$
+
+};
+
+% Caixa de restrição ao lado do coordenador
+\node[rectangle, draw=black!50, line width=0.4pt, rounded corners=2pt,
+      fill=white, font=\footnotesize, minimum width=2.4cm, minimum height=0.9cm,
+      align=center] (Budget) at (11.0,3.8) {
+    Orçamento\\
+    $\displaystyle\sum_{i=1}^{M}\Gamma_{i} \le B(k)$
+};
+
+% =================================================================
+% FLUXOS DE INFORMAÇÃO
+% =================================================================
+
+% Setas Γ para cima (de cada área para o coordenador)
+\draw[dataarrow] (A1.north) -- (A1.north |- Coord.south)
+    node[midway, left, font=\scriptsize, black!60] {$\Gamma_{1}$};
+\draw[dataarrow] (A2.north) -- (A2.north |- Coord.south)
+    node[midway, right, font=\scriptsize, black!60] {$\Gamma_{2}$};
+\draw[dataarrow] (A3.north) -- (A3.north |- Coord.south)
+    node[midway, right, font=\scriptsize, black!60] {$\Gamma_{3}$};
+
+% Setas λ para baixo (do coordenador para cada área)
+\draw[lambdaarrow] (Coord.south) -- (A1.north)
+    node[midway, right, font=\scriptsize, blue!60!black] {$\lambda$};
+\draw[lambdaarrow] (Coord.south) -- (A2.north)
+    node[midway, left, font=\scriptsize, blue!60!black] {$\lambda$};
+\draw[lambdaarrow] (Coord.south) -- (A3.north)
+    node[midway, left, font=\scriptsize, blue!60!black] {$\lambda$};
+
+% Legenda do mecanismo (abaixo das áreas)
+\node[note] at (6.6,-2.6) {
+    $\lambda \uparrow$ se $\sum\Gamma_i > B(k)$ \hspace{1.2cm}
+    $\lambda \downarrow$ se $\sum\Gamma_i < B(k)$\\[3pt]
+    Mercado fecha quando $\sum\Gamma_i = B(k)$
+};
+
+% Ligação coordenador -> orçamento
+\draw[->, >=Stealth, line width=0.4pt, black!40] (Coord.east) -- (Budget.west);
+
+\end{tikzpicture}
+\caption{Mercado interno de carbono via decomposição dual. Cada área de serviço
+         resolve o seu QP local com o preço $\lambda$ e reporta a sua procura de
+         carbono $\Gamma_i$. O coordenador compara o total com o orçamento
+         $B(k)$ e ajusta $\lambda$: sobe se houver excesso, desce se houver
+         folga. O equilíbrio é o preço-sombra do carbono no corredor.}
+\label{fig:mercado}
+\end{figure}

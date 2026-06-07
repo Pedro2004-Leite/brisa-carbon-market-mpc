@@ -1,0 +1,23 @@
+# LaTeX auxiliares
+*.aux
+*.log
+*.out
+*.toc
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+*.nav
+*.snm
+*.vrb
+*.run.xml
+*.bcf
+
+# PDFs compilados (manter apenas fontes)
+*.pdf
+
+# Ficheiros de sistema
+Thumbs.db
+.DS_Store
+Slides/

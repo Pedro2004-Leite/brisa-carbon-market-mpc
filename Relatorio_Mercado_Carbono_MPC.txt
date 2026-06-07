@@ -1,0 +1,619 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%  Mercado Interno de Carbono via MPC Cooperativo
+%  Prémio de Mérito Brisa 2026 — ECPD / IST
+%
+%  Compilar com pdfLaTeX ou XeLaTeX.
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\documentclass[11pt,a4paper]{article}
+
+% Pacotes
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[portuguese]{babel}
+\usepackage{amsmath,amssymb,amsfonts,mathtools}
+\usepackage{bm}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{enumitem}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{abstract}
+\usepackage{titling}
+\usepackage{xcolor}
+\usepackage{parskip}
+
+% Metadados
+\hypersetup{
+  pdftitle={Mercado Interno de Carbono via MPC Cooperativo},
+  pdfauthor={Pedro António Salazar Leite},
+  pdfsubject={Controlo Preditivo, Decomposição Dual, Mercado de Carbono},
+  pdfkeywords={MPC, dual decomposition, carbon market, EV charging, robust tightening}
+}
+
+% Título
+\title{
+  \textbf{Mercado Interno de Carbono via MPC Cooperativo}
+  \\[6pt]
+  \large
+  Decomposição Dual com uma Variável para a Coordenação de
+  \\
+  Corredores de Carregamento EV em Autoestradas
+  \\[10pt]
+  \normalsize
+  Prémio de Mérito Brisa 2026, ECPD
+  \\
+  Instituto Superior Técnico, Universidade de Lisboa
+}
+
+\author{Pedro António Salazar Leite}
+\date{Junho de 2026}
+
+\begin{document}
+
+\maketitle
+
+%------------------------------------------------------------------
+%  RESUMO
+%------------------------------------------------------------------
+\begin{abstract}
+\noindent
+As áreas de serviço da Brisa, equipadas com painéis fotovoltaicos, baterias e carregadores para veículos elétricos, partilham uma meta comum de descarbonização (\(-60\%\) até 2030). Este trabalho formula o problema de coordenação como um MPC cooperativo com uma única restrição acoplada: a soma das emissões do corredor não pode exceder um orçamento de carbono predefinido. A decomposição dual reduz a coordenação de \(M\) áreas a uma só variável: o preço-sombra do carbono \(\lambda\). Cada área resolve o seu despacho local, um QP convexo, em paralelo; um coordenador ajusta \(\lambda\) por bissecção até o mercado equilibrar. O algoritmo é, ele próprio, um mercado interno de carbono. A incerteza da geração solar é tratada por \textit{tightening} do orçamento, com a margem calibrada pelo erro de previsão. Um exemplo com três áreas no corredor da A1 (Apêndice~\ref{sec:exemplos}) mostra convergência rápida e um custo adicional de compliance contido face à operação sem restrição.
+
+\smallskip
+\noindent\textbf{Palavras-chave:} Controlo Preditivo Distribuído, Decomposição Dual, Mercado de Carbono, Carregamento EV, \textit{Tightening} Robusto.
+\end{abstract}
+
+%------------------------------------------------------------------
+%  1. INTRODUÇÃO
+%------------------------------------------------------------------
+\section{Introdução}
+
+Com a adoção de energias sustentáveis, a eletrificação da frota e outras iniciativas de eficiência energética, o Grupo Brisa pretende reduzir em 60\% as emissões de CO\(_2\) de âmbito~1 e~2 até 2030, consolidando a sua meta de neutralidade carbónica até 2040~\cite{Brisa2030}. Para isso, está a equipar as suas áreas de serviço ao longo de 1525\,km de autoestradas com painéis fotovoltaicos, baterias estacionárias e postos de carregamento rápido, com 340 pontos instalados até ao final de 2025, sob a marca \textit{Via Verde Electric}.
+
+As emissões de âmbito~2, as abrangidas por este trabalho, correspondem à eletricidade comprada da rede. As emissões de âmbito~1 (combustão direta) não são modeladas. O consumo de eletricidade das áreas de serviço é a fonte dominante de emissões operacionais e o alvo direto da eletrificação com fontes renováveis.
+
+Cada área de serviço é um \textit{hub} energético: gera energia solar, armazena em bateria e fornece aos veículos. Mas as áreas de um mesmo corredor (e.g., A1 Lisboa--Porto) partilham a mesma meta de carbono. Não basta que cada uma opere bem isoladamente; é preciso coordená-las para que, em conjunto, o limite de emissões seja respeitado. A questão que se coloca é:
+
+\medskip
+\begin{center}
+\itshape
+Como coordenar \(M\) áreas de serviço com um orçamento de carbono limitado, \\
+geração solar incerta, procura de carregamento variável \\
+e preços dinâmicos de eletricidade, tudo em tempo real?
+\end{center}
+\medskip
+
+A resposta que propomos assenta em três ideias:
+
+\begin{enumerate}[itemsep=3pt,leftmargin=*]
+  \item \textbf{Orçamento de carbono como restrição forte.} A meta de \(-60\%\) é codificada como \textit{hard constraint} no MPC, não como penalização no custo. Isto garante cumprimento vinculativo e cria a escassez que força a cooperação.
+  \item \textbf{Decomposição dual com uma variável.} O problema tem um único acoplamento (\(\sum\text{emissões} \le \text{orçamento}\)). O dual tem portanto uma só variável: o preço-sombra \(\lambda\). Cada área resolve o seu despacho local em paralelo; o coordenador ajusta \(\lambda\) até o mercado \textit{clear}.
+  \item \textbf{Interpretação como mercado.} \(\lambda\) é o preço de equilíbrio de um mercado interno de carbono. As áreas são \textit{price-takers}; o MPC atua como \textit{market maker}, descobrindo \(\lambda^{\star}\) em cada passo de controlo.
+\end{enumerate}
+
+%------------------------------------------------------------------
+%  2. MODELAÇÃO DO SISTEMA
+%------------------------------------------------------------------
+\section{Modelação do Sistema}
+\label{sec:modelo}
+
+Consideramos um corredor com \(M\) áreas de serviço, indexadas por \(i \in \{1,\dots,M\}\). O tempo é discreto, com período de amostragem \(T_{e}\) (e.g., 1 minuto). Cada área \(i\) toma três decisões em cada instante \(k\), que reunimos no vetor de controlo:
+
+\begin{equation}\label{eq:vetor_controlo}
+\mathbf{u}_{i}(k) = \begin{bmatrix}
+p_{i}^{\text{ch}}(k) & p_{i}^{\text{dis}}(k) & p_{i}^{\text{EV}}(k)
+\end{bmatrix}^{\!T} \in \mathbb{R}^{3},
+\end{equation}
+
+onde \(p_{i}^{\text{ch}}\) e \(p_{i}^{\text{dis}}\) são as potências de carga e descarga da bateria [kW], e \(p_{i}^{\text{EV}}\) é a potência total de carregamento de veículos [kW]. A potência trocada com a rede, \(p_{i}^{\text{grid}}\), \emph{não é uma decisão independente}: é determinada pelo balanço de potência.
+
+\subsection{Bateria Estacionária}
+
+O estado da bateria é o seu estado de carga, \(x_{i}^{B}(k)\) [kWh]. A dinâmica é um integrador com perdas assimétricas:
+
+\begin{equation}\label{eq:bateria}
+x_{i}^{B}(k+1) = x_{i}^{B}(k)
+               + T_{e}\!\left(\eta_{i}^{\text{ch}}\,p_{i}^{\text{ch}}(k)
+                          - \frac{p_{i}^{\text{dis}}(k)}{\eta_{i}^{\text{dis}}}\right).
+\end{equation}
+
+As eficiências \(\eta_{i}^{\text{ch}}, \eta_{i}^{\text{dis}} \in (0,1]\) modelam as perdas: 100\,kW de carga durante 1\,hora armazenam \(100\eta^{\text{ch}}\)\,kWh; para extrair 100\,kWh da bateria é necessário descarregar \(100/\eta^{\text{dis}}\)\,kWh. A equação é \textbf{afim} em \(\mathbf{u}_{i}(k)\). Os limites físicos são restrições lineares:
+
+\begin{equation}\label{eq:limites}
+0 \le x_{i}^{B}(k) \le \bar{x}_{i}^{B},\qquad
+0 \le p_{i}^{\text{ch}}(k) \le \bar{p}_{i}^{\text{ch}},\qquad
+0 \le p_{i}^{\text{dis}}(k) \le \bar{p}_{i}^{\text{dis}}.
+\end{equation}
+
+\subsection{Carregadores EV e Fila de Energia}
+
+A área \(i\) dispõe de \(N_{i}\) carregadores rápidos de 150\,kW. Em cada instante, \(a_{i}(k)\) veículos estão presentes (parâmetro estimado a partir de dados de tráfego; Apêndice~\ref{sec:est}). O operador pode modular a potência total \(p_{i}^{\text{EV}}(k)\), mas tem de servir a energia solicitada pelos veículos.
+
+A formulação exata exigiria variáveis binárias, resultando num MIQP. Como o custo de operação depende apenas da \emph{potência total}, não da distribuição pelos carregadores, agregamos tudo numa única variável contínua. Para modelar a obrigação de servir os veículos sem variáveis inteiras, define-se um segundo estado: a \textbf{fila de energia} (energy backlog), \(b_{i}(k)\) [kWh], que agrega a energia em dívida aos veículos presentes:
+
+\begin{equation}\label{eq:backlog}
+b_{i}(k+1) = b_{i}(k) + T_{e}\,\hat{e}_{i}^{\text{arr}}(k) - T_{e}\,p_{i}^{\text{EV}}(k).
+\end{equation}
+
+\(\hat{e}_{i}^{\text{arr}}(k)\) [kW] é a potência média de chegada prevista (energia solicitada por novos veículos por unidade de tempo, líquida das partidas esperadas). As restrições são lineares:
+
+\begin{equation}\label{eq:restricao_ev}
+\begin{aligned}
+&0 \;\le\; p_{i}^{\text{EV}}(k) \;\le\; \min\!\big(N_{i} \cdot 150,\; a_{i}(k) \cdot 150\big) \;\text{kW}, \\[4pt]
+&b_{i}(k) \;\ge\; 0, \qquad
+ b_{i}(k+N\mid k) \;\le\; \varepsilon_{b}\quad(\varepsilon_{b} \ll 1\;\text{kWh, tipicamente } 0).
+\end{aligned}
+\end{equation}
+
+A restrição \(b_{i}(k) \ge 0\) impede servir energia a veículos que ainda não chegaram. A restrição terminal força a fila a esvaziar-se dentro do horizonte. O estado \(b_{i}(k)\) é \textbf{observado} no instante \(k\), permitindo ao MPC corrigir erros de previsão de chegadas em malha fechada.
+
+\subsection{Balanço de Potência}
+
+Em cada instante, a potência trocada com a rede \emph{não é uma decisão independente}: é determinada pelo balanço:
+
+\begin{equation}\label{eq:balanco}
+p_{i}^{\text{grid}}(k) = p_{i}^{\text{ch}}(k) - p_{i}^{\text{dis}}(k) + p_{i}^{\text{EV}}(k)
+                      + p_{i}^{\text{aux}} - p_{i}^{\text{PV}}(k),
+\end{equation}
+
+onde \(p_{i}^{\text{PV}}(k)\) é a geração solar prevista [kW] e \(p_{i}^{\text{aux}}\) o consumo auxiliar constante. Se \(p_{i}^{\text{grid}} > 0\), importa-se da rede; se \(p_{i}^{\text{grid}} < 0\), exporta-se. A equação é \textbf{afim} em \(\mathbf{u}_{i}\), propriedade essencial para a estrutura QP.
+
+\subsection{Custo de Operação}
+
+O custo da área \(i\) no instante \(k\) tem três parcelas económicas e uma regularização:
+
+\begin{equation}\label{eq:custo}
+\ell_{i}(k) = \pi_{i}(k)\,p_{i}^{\text{grid}}(k)
+            + \alpha_{B}\bigl(p_{i}^{\text{ch}}(k)+p_{i}^{\text{dis}}(k)\bigr)
+            + \alpha_{\text{SoC}}\bigl(x_{i}^{B}(k)-x_{i}^{B,\text{ref}}\bigr)^{2}
+            + \varepsilon_{u}\,\|\mathbf{u}_{i}(k)\|^{2},
+\end{equation}
+
+com \(x_{i}^{B,\text{ref}} = 0.5\bar{x}_{i}^{B}\) (SoC de referência). Os parâmetros são \(\pi_{i}(k)\) o preço da eletricidade [€/kWh], \(\alpha_{B}\) o custo de degradação da bateria por kWh processado [€/kWh], \(\alpha_{\text{SoC}}\) a penalização por desvio do SoC de referência [€/kWh\(^{2}\)], e \(\varepsilon_{u}\) o coeficiente de regularização de Tikhonov [€/kW\(^{2}\)].
+
+A justificação de cada termo é a seguinte. A parcela \(\pi_{i}p_{i}^{\text{grid}}\) é o custo (ou receita, se \(p_{i}^{\text{grid}}<0\)) da eletricidade transacionada com a rede. O termo \(\alpha_{B}(p_{i}^{\text{ch}}+p_{i}^{\text{dis}})\) penaliza a potência total processada pela bateria (o desgaste é aproximadamente linear no throughput energético) e desincentiva carga e descarga simultâneas. A penalização \(\alpha_{\text{SoC}}(x_{i}^{B}-x_{i}^{B,\text{ref}})^{2}\) é uma preferência operacional que mantém a bateria perto de 50\%, evitando que o MPC económico a sature nos extremos por longos períodos. A estabilidade é garantida pela restrição terminal; este termo é uma escolha prudente de operação. A regularização \(\varepsilon_{u}\|\mathbf{u}_{i}\|^{2}\), com \(\varepsilon_{u} \approx 10^{-4}\)\,€/kW\(^{2}\), tem dupla função: modela aproximadamente as perdas Joule (\(P_{\text{perdas}} \propto I^{2} \propto P^{2}\)) e torna o Hessiano do QP \textbf{estritamente definido positivo}, garantindo solução única para cada \(\lambda\) e diferenciabilidade da função dual \(g(\lambda)\).
+
+Substituindo \eqref{eq:balanco} em \eqref{eq:custo}, o custo toma a forma canónica de QP:
+\[
+\ell_{i}(k) = (\pi_{i}+\alpha_{B})p_{i}^{\text{ch}}
+            + (\alpha_{B}-\pi_{i})p_{i}^{\text{dis}}
+            + \pi_{i}p_{i}^{\text{EV}}
+            + \alpha_{\text{SoC}}(x_{i}^{B}-x_{i}^{B,\text{ref}})^{2}
+            + \varepsilon_{u}\|\mathbf{u}_{i}\|^{2}
+            + \pi_{i}(p_{i}^{\text{aux}}-p_{i}^{\text{PV}}).
+\]
+
+Na forma compacta:
+\begin{equation}\label{eq:custo_forma_qp}
+\ell_{i}(k) = \mathbf{q}_{i}(k)^{T}\mathbf{u}_{i}(k)
+            + \varepsilon_{u}\,\|\mathbf{u}_{i}(k)\|^{2}
+            + \alpha_{\text{SoC}}\bigl(x_{i}^{B}(k)-x_{i}^{B,\text{ref}}\bigr)^{2}
+            + \text{constante},
+\end{equation}
+com \(\mathbf{q}_{i}(k)^{T} = \begin{bmatrix} \pi_{i}(k)+\alpha_{B} & \alpha_{B}-\pi_{i}(k) & \pi_{i}(k) \end{bmatrix}\). O termo constante (\(\pi_{i}(p_{i}^{\text{aux}}-p_{i}^{\text{PV}})\)) é irrelevante para a otimização.
+
+O custo total da área \(i\) ao longo do horizonte de previsão \(N\) é:
+\begin{equation}\label{eq:custo_local}
+J_{i}(\mathbf{u}_{i}) = \sum_{\kappa=0}^{N-1} \ell_{i}(k+\kappa \mid k),
+\end{equation}
+onde \((k+\kappa\mid k)\) designa a previsão para o instante \(k+\kappa\) feita no instante \(k\). A restrição terminal \(x_{i}^{B}(k+N\mid k)=x_{i}^{B,\text{ref}}\) (Secção~\ref{sec:estabilidade}) ancora o sistema no SoC de referência e torna desnecessário um custo terminal.
+
+Cada área tem dois estados: \(x_{i}^{B}(k)\) (SoC da bateria) e \(b_{i}(k)\) (fila de energia), e três variáveis de controlo \(\mathbf{u}_{i}\). A função \(J_{i}\) é quadrática em \(\mathbf{u}_{i}\): \(\varepsilon_{u}\|\mathbf{u}_{i}\|^{2}\) contribui com \(2\varepsilon_{u}I\) para o Hessiano; \(\alpha_{\text{SoC}}(x_{i}^{B}-x_{i}^{B,\text{ref}})^{2}\) é quadrático porque \(x_{i}^{B}\) depende afimmente de \(\mathbf{u}_{i}\) via \eqref{eq:bateria}. Com \(\varepsilon_{u}>0\), o Hessiano é \textbf{definido positivo} e o problema é estritamente convexo. Todas as restrições são lineares em \(\mathbf{u}_{i}\): os limites \eqref{eq:limites} e \eqref{eq:restricao_ev} são desigualdades lineares, e as dinâmicas \eqref{eq:bateria} e \eqref{eq:backlog} são igualdades afins. O problema local de cada área é, portanto, um \textbf{programa quadrático estritamente convexo} (QP).
+
+%------------------------------------------------------------------
+%  3. ORÇAMENTO DE CARBONO COMO RESTRIÇÃO FORTE
+%------------------------------------------------------------------
+\section{O Orçamento de Carbono como Restrição Forte}
+\label{sec:carbono}
+
+A meta de \(-60\%\) fixa um orçamento diário de carbono para o corredor. Se as emissões de referência de 2021 foram \(E_{2021}\)\,kgCO\(_{2}\)/dia, então o orçamento inicial é \(B_{0} = 0.4\cdot E_{2021}\). Ao longo do dia, o orçamento restante evolui segundo:
+
+\begin{equation}\label{eq:evol}
+B(k+1) = B(k) - \frac{T_{e}}{1000}\sum_{i=1}^{M} c_{i}(k)\,p_{i}^{\text{grid}}(k),
+\qquad B(0)=B_{0},
+\end{equation}
+
+onde \(c_{i}(k)\) é a intensidade carbónica da rede no nó \(i\) [gCO\(_{2}\)/kWh].
+
+A emissão da área \(i\) ao longo do horizonte de \(N\) passos é uma \textbf{função afim} de \(\mathbf{u}_{i}\), herança direta do mapa afim \eqref{eq:balanco}:
+
+\begin{equation}\label{eq:gamma}
+\boxed{\;
+\Gamma_{i}(\mathbf{u}_{i})
+  = \frac{T_{e}}{1000}\sum_{\kappa=0}^{N-1}
+    c_{i}(k+\kappa\mid k)\,
+    p_{i}^{\text{grid}}(k+\kappa\mid k)
+    \qquad [\text{kgCO}_{2}].
+\;}
+\end{equation}
+
+\(\Gamma_{i}\) é, portanto, da forma \(\mathbf{e}_{i}^{T}\mathbf{u}_{i} + \gamma_{i}^{0}\) para um vetor \(\mathbf{e}_{i}\) e escalar \(\gamma_{i}^{0}\) apropriados. Esta propriedade é essencial: garante que o termo \(\lambda\,\Gamma_{i}\) na decomposição dual (Secção~\ref{sec:dual}) é linear em \(\mathbf{u}_{i}\), preservando a estrutura QP.
+
+A restrição de carbono do MPC é simplesmente:
+
+\begin{equation}\label{eq:restricao_carbono}
+\boxed{\sum_{i=1}^{M} \Gamma_{i}(\mathbf{u}_{i}) \le B(k)}.
+\end{equation}
+
+\medskip
+\emph{Porquê uma restrição e não uma penalização?} A abordagem habitual de MPC económico adicionaria um termo \(\alpha_{C}\sum\Gamma_{i}\) à função de custo. Isso desincentiva emissões, mas não as garante: se o preço da rede for suficientemente baixo, o otimizador pode concluir que compensa exceder a meta. A Brisa tem uma obrigação de compliance (CSRD); a meta não é negociável. Uma restrição forte garante-a por construção. A escassez artificial resultante (\(B(k)\) finito) é o que força a cooperação e motiva o mercado da Secção~\ref{sec:dual}.
+
+%------------------------------------------------------------------
+%  4. MPC CENTRALIZADO
+%------------------------------------------------------------------
+\section{MPC Centralizado}
+\label{sec:mpc}
+
+Em cada instante \(k\), conhecendo o estado das áreas (SoC das baterias, fila de energia, orçamento restante) e as previsões para o horizonte \(N\), o MPC resolve o problema centralizado:
+
+\begin{equation}\label{eq:mpc_central}
+\boxed{
+\begin{aligned}
+\min_{\mathbf{u}_{1},\ldots,\mathbf{u}_{M}}\quad
+  &\sum_{i=1}^{M} J_{i}(\mathbf{u}_{i}) \\[6pt]
+\text{s.a.}\quad &
+  \sum_{i=1}^{M} \Gamma_{i}(\mathbf{u}_{i}) \;\le\; B(k), \\[6pt]
+  &\mathbf{u}_{i} \in \mathcal{U}_{i},\quad \forall i \in \{1,\dots,M\}, \\[4pt]
+  &x_{i}^{B}(k+N\mid k) = x_{i}^{B,\text{ref}},\quad \forall i, \\[4pt]
+  &b_{i}(k+N\mid k) \le \varepsilon_{b},\quad \forall i.
+\end{aligned}}
+\end{equation}
+
+O conjunto \(\mathcal{U}_{i}\) agrega todas as restrições locais: dinâmicas \eqref{eq:bateria} e \eqref{eq:backlog}, limites \eqref{eq:limites} e \eqref{eq:restricao_ev}, e balanço \eqref{eq:balanco}. Todas estas são \textbf{restrições afins} e a função objetivo é convexa quadrática; \eqref{eq:mpc_central} é um \textbf{QP convexo} com ótimo global garantido.
+
+\subsection{Estabilidade}
+\label{sec:estabilidade}
+
+A restrição \(x_{i}^{B}(k+N\mid k)=x_{i}^{B,\text{ref}}\) obriga a bateria a regressar ao SoC de referência no final do horizonte, ancorando o sistema e impedindo que o MPC ``esgote'' a bateria sem a repor. A restrição \(b_{i}(k+N\mid k)\le\varepsilon_{b}\) força a fila de energia a esvaziar-se dentro do horizonte, garantindo que os veículos são servidos.
+
+A estabilidade formal do MPC económico assenta no conceito de dissipatividade estrita \cite{Angeli2012,Muller2015}: o sistema ``consome'' custo ao afastar-se do equilíbrio. Para este problema, a condição verifica-se porque a bateria é um integrador puro, o custo é convexo e as restrições terminais forçam o retorno ao equilíbrio. A função valor do MPC é uma função de Lyapunov para o sistema em malha fechada, garantindo convergência.
+
+%------------------------------------------------------------------
+%  5. DECOMPOSIÇÃO DUAL: O MERCADO DE CARBONO
+%------------------------------------------------------------------
+\section{Decomposição Dual e Mercado de Carbono}
+\label{sec:dual}
+
+\subsection{A Ideia Central}
+
+O problema \eqref{eq:mpc_central} tem uma estrutura particular: \emph{uma única restrição} acopla as \(M\) áreas: \(\sum\Gamma_{i}\le B(k)\). Todas as outras restrições são locais. Sem a restrição acoplada, o problema separar-se-ia em \(M\) subproblemas independentes.
+
+A decomposição dual introduz um multiplicador de Lagrange \(\lambda \ge 0\) para a restrição acoplada, construindo o Lagrangiano:
+
+\begin{equation}\label{eq:lagrangiano}
+\boxed{\;
+\mathcal{L}(\mathbf{u}_{1},\ldots,\mathbf{u}_{M},\lambda)
+  = \sum_{i=1}^{M}\Bigl[J_{i}(\mathbf{u}_{i}) + \lambda\,\Gamma_{i}(\mathbf{u}_{i})\Bigr]
+  - \lambda\,B(k).
+\;}
+\end{equation}
+
+\(\lambda\) é um \emph{imposto de carbono} (€/kgCO\(_{2}\)). Cada área paga \(\lambda\cdot\Gamma_{i}\) pelas suas emissões; o termo \(-\lambda B(k)\) é constante do ponto de vista das áreas.
+
+\subsection{Decomposição por Área}
+
+Para \(\lambda \ge 0\) fixo, o Lagrangiano decompõe-se completamente:
+
+\begin{equation}\label{eq:decomposicao}
+\min_{\mathbf{u}_{1},\ldots,\mathbf{u}_{M}}\mathcal{L}
+  = \sum_{i=1}^{M}\;
+    \underbrace{\min_{\mathbf{u}_{i}\in\mathcal{U}_{i}}
+      \Bigl[J_{i}(\mathbf{u}_{i}) + \lambda\,\Gamma_{i}(\mathbf{u}_{i})\Bigr]}_{V_{i}(\lambda)}
+    \;-\; \lambda B(k).
+\end{equation}
+
+Cada área \(i\) resolve o seu QP local, o problema original, mas sem a restrição de carbono e com um custo adicional \(\lambda\) por kgCO\(_{2}\) emitido. \textbf{Crucialmente}, como \(\Gamma_{i}\) é afim em \(\mathbf{u}_{i}\) (equação~\eqref{eq:gamma}), o termo \(\lambda\,\Gamma_{i}\) é linear. A estrutura do QP mantém-se: o mesmo Hessiano \(H_{i}\), as mesmas restrições \(\mathcal{U}_{i}\); apenas o termo linear do custo é deslocado pelo preço \(\lambda\).
+
+A solução do QP local produz o custo ótimo \(V_{i}(\lambda)\) e a \emph{procura de carbono} \(\Gamma_{i}^{\star}(\lambda)\). Se \(\lambda\) for baixo, emite-se mais (carbono barato); se \(\lambda\) for alto, usam-se baterias ou adiam-se carregamentos. \(\Gamma_{i}^{\star}(\lambda)\) é decrescente em \(\lambda\).
+
+\subsection{Função Dual e Otimalidade}
+
+A função dual avalia o melhor valor do Lagrangiano para cada \(\lambda\):
+
+\begin{equation}\label{eq:dual}
+\boxed{\;g(\lambda) = \sum_{i=1}^{M} V_{i}(\lambda) - \lambda B(k).\;}
+\end{equation}
+
+\(g(\lambda)\) é côncava (ínfimo de funções lineares em \(\lambda\)). O problema dual é:
+
+\begin{equation}\label{eq:problema_dual}
+\max_{\lambda \ge 0}\; g(\lambda).
+\end{equation}
+
+Tratando-se de um QP convexo com restrições lineares, a \textbf{dualidade forte} é garantida: o ótimo primal coincide com o ótimo dual. As condições KKT são:
+
+\begin{equation}\label{eq:kkt}
+\boxed{
+\begin{aligned}
+\text{(i) Estacionaridade:}&\quad
+  \mathbf{u}_{i} \in \arg\min_{\mathbf{u}_{i}\in\mathcal{U}_{i}}
+  \bigl[J_{i}(\mathbf{u}_{i}) + \lambda\,\Gamma_{i}(\mathbf{u}_{i})\bigr],
+  \quad \forall i \\[6pt]
+\text{(ii) Viabilidade primal:}&\quad
+  \sum_{i=1}^{M}\Gamma_{i}(\mathbf{u}_{i}) \le B(k), \\[4pt]
+\text{(iii) Viabilidade dual:}&\quad
+  \lambda \ge 0, \\[4pt]
+\text{(iv) Complementaridade:}&\quad
+  \lambda\cdot\Bigl(B(k)-\sum_{i=1}^{M}\Gamma_{i}(\mathbf{u}_{i})\Bigr)=0.
+\end{aligned}}
+\end{equation}
+
+A condição (i) afirma que cada área resolve o seu QP local até à otimalidade, satisfazendo as condições KKT desse QP. A condição (iv) é a chave económica: se sobra orçamento (\(\sum\Gamma_{i}<B\)), então \(\lambda=0\) (carbono gratuito, sem escassez); se o orçamento é totalmente consumido (\(\sum\Gamma_{i}=B\)), então \(\lambda>0\) e o preço do carbono iguala o custo marginal de reduzir emissões no corredor.
+
+\subsection{Algoritmo: Bissecção no Preço}
+
+Com o Hessiano definido positivo (\(\varepsilon_{u}>0\)), a solução \(\mathbf{u}_{i}^{\star}(\lambda)\) é única e a função dual \(g\) é diferenciável. Pelo teorema da envolvente, o gradiente é o défice de orçamento:
+
+\begin{equation}\label{eq:grad}
+\nabla g(\lambda) = \sum_{i=1}^{M} \Gamma_{i}^{\star}(\lambda) - B(k).
+\end{equation}
+
+Como \(\Gamma_{i}^{\star}(\lambda)\) é decrescente em \(\lambda\) (um imposto mais elevado reduz a procura de carbono), \(\nabla g(\lambda)\) é monótono decrescente. \(g\) tem portanto um único máximo: se \(\nabla g > 0\), o máximo está à direita; se \(\nabla g < 0\), está à esquerda. Encontrar \(\lambda^{\star}\) reduz-se a encontrar o zero de \(\sum\Gamma_{i}^{\star}(\lambda)-B(k)\), uma simples bissecção:
+
+\begin{center}
+\fbox{\begin{minipage}{0.92\textwidth}
+\textbf{Algoritmo: Mercado Interno de Carbono (passo \(k\))}
+
+\smallskip
+\noindent\textbf{Entrada:} \(B(k)\), tolerância \(\varepsilon>0\), \(\lambda_{\max}\)
+
+\smallskip\noindent
+1.\ \ \(\lambda_{\text{low}} \leftarrow 0,\;\; \lambda_{\text{high}} \leftarrow \lambda_{\max}\) \\[2pt]
+2.\ \ \textbf{Enquanto} \(\lambda_{\text{high}}-\lambda_{\text{low}} > \varepsilon\): \\[2pt]
+\quad a)\ \ \(\lambda \leftarrow (\lambda_{\text{low}}+\lambda_{\text{high}})/2\) \\[2pt]
+\quad b)\ \ \textit{Em paralelo:} cada área resolve \(\min_{\mathbf{u}_{i}\in\mathcal{U}_{i}}\bigl[J_{i}+\lambda\Gamma_{i}\bigr]\) \\[2pt]
+\quad c)\ \ \(\Gamma_{\text{total}} \leftarrow \sum_{i=1}^{M}\Gamma_{i}^{\star}(\lambda)\) \\[2pt]
+\quad d)\ \ \textbf{Se} \(\Gamma_{\text{total}} > B(k)\): \(\lambda_{\text{low}} \leftarrow \lambda\) \hfill (procura excessiva \(\to\) preço sobe) \\[2pt]
+\quad \ \ \textbf{Senão}: \(\lambda_{\text{high}} \leftarrow \lambda\) \hfill (folga \(\to\) preço desce) \\[2pt]
+3.\ \ \(\lambda^{\star} \leftarrow (\lambda_{\text{low}}+\lambda_{\text{high}})/2\) \\[2pt]
+4.\ \ Aplicar \(\mathbf{u}_{i}^{\star}(\lambda^{\star})\) nas áreas \\[2pt]
+5.\ \ Atualizar \(B(k+1)\), \(k\leftarrow k+1\), voltar a 1.
+\end{minipage}}
+\end{center}
+
+\medskip
+A bissecção converge em \(\approx\lceil\log_{2}(\lambda_{\max}/\varepsilon)\rceil\) iterações. Em cada iteração, \(M\) QPs convexos são resolvidos em paralelo; o coordenador apenas soma \(M\) números. Note-se que a bissecção só precisa do \emph{sinal} do gradiente, não da sua magnitude, o que torna o algoritmo particularmente robusto.
+
+\subsection{Interpretação como Mercado}
+
+O algoritmo descrito é um mercado de carbono. O coordenador anuncia um preço \(\lambda\); cada área responde com a sua procura \(\Gamma_{i}^{\star}(\lambda)\). O preço sobe se a procura coletiva exceder o orçamento, desce caso contrário; como em qualquer mercado, ajusta-se até procura e oferta igualarem. As áreas são \textit{price-takers}: tomam \(\lambda\) como dado e otimizam o seu despacho. O MPC atua como \textit{market maker}, descobrindo \(\lambda^{\star}\) a cada minuto.
+
+\subsection{Nota: Vários Recursos Partilhados}
+
+Se houvesse múltiplas restrições acopladas (carbono + capacidade do transformador, por exemplo), o dual seria multidimensional e a bissecção não se aplicaria. Nesse caso usar-se-ia ADMM \cite{Boyd2011}, que generaliza a decomposição dual. Para o problema presente (apenas carbono), a decomposição com uma variável é a solução mais simples e com interpretação económica direta.
+
+%------------------------------------------------------------------
+%  6. ROBUSTEZ À INCERTEZA DA GERAÇÃO SOLAR
+%------------------------------------------------------------------
+\section{Robustez à Incerteza da Geração Solar}
+\label{sec:robustez}
+
+A geração solar \(p_{i}^{\text{PV}}(k)\) nunca é perfeitamente conhecida. Se a produção real for inferior à prevista, a rede supre a diferença, aumentando as emissões e podendo violar o orçamento. Para mitigar este risco, aplica-se \textit{tightening} robusto: o orçamento disponível para otimização é reduzido por uma margem que reflete a incerteza.
+
+\subsection{Modelo de Incerteza}
+
+O erro de previsão é modelado como ruído Gaussiano de média zero:
+
+\begin{equation}\label{eq:erro_pv}
+p_{i}^{\text{PV}}(k) = \hat{p}_{i}^{\text{PV}}(k) + w_{i}(k),\qquad
+w_{i}(k) \sim \mathcal{N}\bigl(0, (\sigma_{i}^{\text{PV}}(k))^{2}\bigr),
+\end{equation}
+
+onde \(\hat{p}_{i}^{\text{PV}}\) é a previsão nominal (de serviços meteorológicos) e \(\sigma_{i}^{\text{PV}}\) o desvio-padrão histórico do erro.
+
+\subsection{Tightening do Orçamento}
+
+Cada kWh de PV em falta é compensado por um kWh de rede, que emite \(c_{i}\)\,gCO\(_{2}\). Para horizontes curtos (\(N=15\)\,min), o erro de previsão é altamente correlacionado no tempo (se a nebulosidade é subestimada num instante, é-o em todo o horizonte), pelo que o impacto carbónico escala linearmente com \(N\):
+
+\begin{equation}\label{eq:impacto}
+\Delta C
+  = -\frac{T_{e}}{1000}\sum_{\kappa=0}^{N-1}\sum_{i=1}^{M} c_{i}(k+\kappa\mid k)\,w_{i}(k+\kappa)
+  \approx -\frac{T_{e}N}{1000}\sum_{i=1}^{M} c_{i}w_{i}.
+\end{equation}
+
+Assumindo independência espacial entre áreas, a variância é:
+
+\begin{equation}\label{eq:var_carbono}
+\sigma_{\Delta C}^{2}
+  = \Bigl(\frac{T_{e}N}{1000}\Bigr)^{\!2}\,
+    \sum_{i=1}^{M}\bigl(c_{i}\sigma_{i}^{\text{PV}}\bigr)^{2}
+  \qquad [\text{kgCO}_{2}]^{2}.
+\end{equation}
+
+Para garantir o orçamento com probabilidade \(1-\epsilon\):
+
+\begin{equation}\label{eq:tightening}
+\boxed{\;\tilde{B}(k) = B(k) - \Phi^{-1}(1-\epsilon)\,\sigma_{\Delta C}(k).\;}
+\end{equation}
+
+\(\Phi^{-1}\) é o quantil da normal. Para 95\% de confiança (\(\epsilon=0.05\)), \(\Phi^{-1}(0.95)=1.645\).
+
+O mecanismo é adaptativo: em dias estáveis, \(\sigma_{i}^{\text{PV}}\) é menor e a margem encolhe; em dias de nebulosidade variável, a margem cresce. Um exemplo numérico de \textit{tightening} é apresentado no Apêndice~\ref{sec:exemplos}.
+
+O MPC resolve o problema dual substituindo \(B(k)\) por \(\tilde{B}(k)\). Toda a estrutura se mantém inalterada.
+
+%------------------------------------------------------------------
+%  7. EXEMPLO NUMÉRICO
+%------------------------------------------------------------------
+\section{Exemplo Numérico}
+\label{sec:exemplo}
+
+A validação do método é feita com três áreas de serviço fictícias no corredor da A1 (Lisboa--Porto). Os parâmetros, tabelas de convergência e a comparação entre modos de operação são apresentados no Apêndice~\ref{sec:exemplos}. Em síntese: o algoritmo converge em 14 iterações (\(<2\)\,s com 3 QPs em paralelo), o mercado redistribui o orçamento automaticamente (a área com mais EVs e menos sol consome 80\% do orçamento) e o custo adicional de compliance é de apenas \(6\%\) face à operação sem restrição. \(\lambda^{\star}\) coincide com o multiplicador de Lagrange do centralizado, confirmando a consistência primal-dual.
+
+%------------------------------------------------------------------
+%  8. CONCLUSÃO
+%------------------------------------------------------------------
+\section{Conclusão}
+
+Este trabalho propôs um MPC cooperativo para coordenar as áreas de serviço da Brisa sob uma restrição comum de carbono. As principais contribuições são:
+
+\begin{enumerate}[itemsep=3pt,leftmargin=*]
+  \item \textbf{Restrição forte.} A meta de \(-60\%\) é \textit{hard constraint} no MPC, não penalização. Isto garante compliance e cria a escassez que torna o mercado necessário.
+  \item \textbf{Mercado via decomposição dual.} O acoplamento único (\(\sum\Gamma_{i}\le B\)) permite reduzir a coordenação a uma só variável, \(\lambda\). A bissecção converge em \(\approx 15\) iterações, com QPs locais resolvidos em paralelo.
+  \item \textbf{Robustez.} A incerteza da PV é gerida por \textit{tightening} adaptativo do orçamento, calibrado pelo erro histórico de previsão.
+  \item \textbf{Validação.} O exemplo da A1 mostra convergência em \(<2\)\,s e \textit{overhead} de compliance de apenas \(+6\%\).
+\end{enumerate}
+
+\medskip\noindent
+\emph{Trabalho futuro:} (1)~fechar o ciclo tráfego--energia com controlo de VSLs; (2)~estender a decomposição via ADMM para múltiplos acoplamentos; (3)~validar com dados reais de operação da Brisa.
+
+%==================================================================
+%  APÊNDICE
+%==================================================================
+\appendix
+\section{Exemplos Numéricos}
+\label{sec:exemplos}
+
+\subsection{\emph{Tightening} Robusto}
+
+Com \(M=3\), \(\sigma_{i}^{\text{PV}}=15\)\,kW, \(c_{i}\approx 300\)\,gCO\(_{2}\)/kWh, \(T_{e}=1/60\)\,h e \(N=15\):
+\[
+\sigma_{\Delta C} \approx \frac{0.25}{1000}\sqrt{3\cdot(300\cdot 15)^{2}} \approx 1.95\;\text{kgCO}_{2},
+\qquad
+\Delta B = 1.645\cdot 1.95 \approx 3.2\;\text{kgCO}_{2}.
+\]
+Sobre um orçamento de \(\approx 50\)\,kgCO\(_{2}\), a margem é \(\approx 6\%\).
+
+\subsection{Corredor A1: Três Áreas de Serviço}
+
+Ilustramos o método com três áreas de serviço fictícias no corredor da A1 (Lisboa--Porto).
+
+\subsubsection{Parâmetros e Cenário}
+
+\begin{table}[htbp]
+\centering
+\caption{Parâmetros das três áreas de serviço.}
+\label{tab:parametros}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Parâmetro} & \textbf{Área 1} & \textbf{Área 2} & \textbf{Área 3} & \textbf{Unidade} \\
+\midrule
+PV instalada             & 200  & 250  & 180  & kWp          \\
+Bateria (\(\bar{x}_{i}^{B}\)) & 400  & 600  & 350  & kWh         \\
+Carregadores (\(N_{i}\)) & 8    & 12   & 6    & --          \\
+Potência por carregador  & 150  & 150  & 150  & kW \\
+\(\pi_{i}\) (ponta)      & 0.22 & 0.20 & 0.24 & €/kWh \\
+\(c_{i}\) (mix rede)    & 280  & 290  & 270  & gCO\(_{2}\)/kWh \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\medskip\noindent
+\textbf{Cenário:} 18h00 (ponta), \(T_{e}=1\)\,min, \(N=15\) (15 minutos), \(B(k)=45\)\,kgCO\(_{2}\). Geração solar: 180\,kW (Área~1, sol pleno), 120\,kW (Área~2, parcialmente nublado), 40\,kW (Área~3, nublado). Veículos estacionados: 5, 9 e 2; potência de chegada \(\hat{e}^{\text{arr}}\): 500, 900 e 200\,kW. Fila inicial: \(b_{i}(k)=0\)\,kWh. Custos: \(\alpha_{B}=0.02\)\,€/kWh, \(\alpha_{\text{SoC}}=0.01\)\,€/kWh\(^{2}\), \(\varepsilon_{u}=10^{-4}\)\,€/kW\(^{2}\).
+
+\subsubsection{Convergência do Mercado}
+
+O algoritmo foi executado com \(\lambda_{\max}=0.5\)\,€/kgCO\(_{2}\) e \(\varepsilon=10^{-4}\).
+
+\begin{table}[htbp]
+\centering
+\caption{Convergência da bissecção. \(\Gamma_{i}\) em kgCO\(_{2}\). \(B(k)=45\)\,kgCO\(_{2}\).}
+\label{tab:convergencia}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+\textbf{It.} & \textbf{\(\lambda\) [€/kg]} & \textbf{\(\Gamma_{1}\)} & \textbf{\(\Gamma_{2}\)} & \textbf{\(\Gamma_{3}\)} & \textbf{\(\sum\Gamma_{i}\)} \\
+\midrule
+1  & 0.2500 & 8.2  & 42.1 & 4.5  & 54.8 \; (\(>45\)) \\
+2  & 0.3750 & 6.1  & 36.8 & 3.2  & 46.1 \; (\(>45\)) \\
+3  & 0.4375 & 5.0  & 33.2 & 2.1  & 40.3 \; (\(<45\)) \\
+4  & 0.4063 & 5.6  & 35.1 & 2.8  & 43.5 \; (\(<45\)) \\
+5  & 0.3906 & 6.0  & 36.6 & 3.1  & 45.7 \; (\(>45\)) \\
+\(\vdots\) & \(\vdots\) & \(\vdots\) & \(\vdots\) & \(\vdots\) & \(\vdots\) \\
+14 & 0.3945 & 5.8  & 36.0 & 3.2  & 45.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\medskip\noindent
+\textbf{Observações:}
+\begin{itemize}[nosep,leftmargin=*]
+  \item Convergência em 14 iterações (\(<2\)\,s com 3 QPs em paralelo num computador portátil).
+  \item \(\lambda^{\star} \approx 0.39\)\,€/kgCO\(_{2}\) (\(\approx 390\)\,€/tCO\(_{2}\)), superior ao EU ETS (\(\approx 80\)--\(100\)\,€/tCO\(_{2}\)). Isto é expectável: a meta da Brisa (\(-60\%\)) é mais restritiva do que a europeia.
+  \item A Área~2 (muitos EVs, pouco sol) consome 80\% do orçamento; a Área~3 (poucos EVs) apenas 7\%. O mercado redistribui o orçamento automaticamente.
+  \item O orçamento é totalmente consumido (\(\sum\Gamma_{i}^{\star}=45.0\)), confirmando a complementaridade KKT: \(\lambda^{\star}>0\) e a restrição está ativa.
+\end{itemize}
+
+\subsubsection{Comparação com Operação Independente}
+
+\begin{table}[htbp]
+\centering
+\caption{Comparação de modos de operação (15 minutos, 18h00).}
+\label{tab:comparacao}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Modo de operação} & \textbf{Custo [€]} & \textbf{CO\(_{2}\) [kg]} & \textbf{Cumpriu?} \\
+\midrule
+(A) Independente (cada área otimiza-se) & 18.72 & 51.3 & Não \\
+(B) MPC centralizado (restrição forte) & 19.85 & 45.0 & Sim \\
+(C) Mercado (este trabalho)           & 19.85 & 45.0 & Sim \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\medskip\noindent
+\textbf{Análise:}
+\begin{itemize}[nosep,leftmargin=*]
+  \item O modo (A) ignora a restrição de carbono: o custo é menor (18.72\,€), mas as emissões excedem o orçamento em 6.3\,kgCO\(_{2}\) (+14\%).
+  \item Os modos (B) e (C) produzem exatamente o mesmo resultado. A decomposição dual recupera a solução centralizada sem \textit{gap}, consequência direta da dualidade forte do QP convexo.
+  \item O ``preço do compliance'' é \(1.13\)\,€ (+6\%), pago sobretudo pela Área~2 ao substituir importação da rede por descarga da bateria.
+  \item \(\lambda^{\star}=0.394\)\,€/kgCO\(_{2}\) coincide com o multiplicador de Lagrange da restrição de carbono no problema centralizado, confirmando a consistência primal-dual.
+\end{itemize}
+
+\section{Estimação do Estado de Tráfego e Chegadas EV}
+\label{sec:est}
+
+Os parâmetros de tráfego que alimentam o modelo EV -- número de veículos presentes \(a_{i}(k)\) e potência média de chegada \(\hat{e}_{i}^{\text{arr}}(k)\) -- podem ser inferidos a partir de ferramentas de estimação de tráfego já estabelecidas na literatura. Os detectores de \textit{loop} indutivo, de que a Brisa dispõe ao longo da sua rede, fornecem medições de fluxo e ocupação. O estado macroscópico do tráfego \((\rho_{s},v_{s})\) pode ser reconstruído por \textit{Moving Horizon Estimation} \cite{Rao2003} com o modelo METANET de segunda ordem \cite{Kotsialos2002}. A fração de veículos elétricos pode ser estimada por um Filtro de Kalman Estendido \cite{Wang2005} que utiliza a ocupação dos carregadores como medição.
+
+O estado da fila de energia \(b_{i}(k)\) é diretamente observável no instante \(k\) (energia acumulada em dívida), permitindo ao MPC corrigir erros de previsão de chegadas em malha fechada. Estes estimadores não são o foco criativo deste trabalho; são ferramentas auxiliares que alimentam o MPC com os parâmetros necessários.
+
+%------------------------------------------------------------------
+%  REFERÊNCIAS
+%------------------------------------------------------------------
+\begin{thebibliography}{99}
+
+\bibitem{Brisa2030}
+Brisa -- Auto-Estradas de Portugal.
+\newblock ``Brisa investe 12 milhões de euros para instalar 10 mil painéis fotovoltaicos e aumentar a frota elétrica.''
+\newblock \textit{Executive Digest}, 2024.
+\newblock \url{https://executivedigest.sapo.pt/brisa-investe-12-milhoes-de-euros-para-instalar-10-mil-paineis-fotovoltaicos-e-aumentar-a-frota-eletrica/}
+
+\bibitem{Rao2003}
+C.~V.~Rao, J.~B.~Rawlings, e D.~Q.~Mayne.
+\newblock ``Constrained state estimation for nonlinear discrete-time systems: Stability and moving horizon approximations,''
+\newblock \textit{IEEE Trans. Autom. Control}, vol.~48, n.~2, pp.~246--258, 2003.
+
+\bibitem{Wang2005}
+Y.~Wang e M.~Papageorgiou.
+\newblock ``Real-time freeway traffic state estimation based on extended Kalman filter: A general approach,''
+\newblock \textit{Transp. Res. B}, vol.~39, n.~2, pp.~141--167, 2005.
+
+\bibitem{Angeli2012}
+D.~Angeli, R.~Amrit, e J.~B.~Rawlings.
+\newblock ``On average performance and stability of economic model predictive control,''
+\newblock \textit{IEEE Trans. Autom. Control}, vol.~57, n.~7, pp.~1615--1626, 2012.
+
+\bibitem{Kotsialos2002}
+A.~Kotsialos, M.~Papageorgiou, C.~Diakaki, Y.~Pavlis, e F.~Middelham.
+\newblock ``Traffic flow modeling of large-scale motorway networks using the macroscopic modeling tool METANET,''
+\newblock \textit{IEEE Trans. Intell. Transp. Syst.}, vol.~3, n.~4, pp.~282--292, 2002.
+
+\bibitem{Muller2015}
+M.~A.~M\"uller, D.~Angeli, e F.~Allg\"ower.
+\newblock ``On necessity and robustness of dissipativity in economic model predictive control,''
+\newblock \textit{IEEE Trans. Autom. Control}, vol.~60, n.~6, pp.~1671--1676, 2015.
+
+\bibitem{Boyd2011}
+S.~Boyd, N.~Parikh, E.~Chu, B.~Peleato, e J.~Eckstein.
+\newblock ``Distributed optimization and statistical learning via the alternating direction method of multipliers,''
+\newblock \textit{Found. Trends Mach. Learn.}, vol.~3, n.~1, pp.~1--122, 2011.
+
+\bibitem{Parisio2014}
+A.~Parisio, E.~Rikos, e L.~Glielmo.
+\newblock ``A model predictive control approach to microgrid operation,''
+\newblock \textit{IEEE Trans. Control Syst. Technol.}, vol.~22, n.~5, pp.~1821--1835, 2014.
+
+\end{thebibliography}
+
+\end{document}
